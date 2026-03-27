@@ -1,0 +1,27 @@
+{
+  "name": "truecoach",
+  "version": "1.0.0",
+  "description": "Desktop TrueCoach workout extractor",
+  "main": "src/desktop.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "desktop": "electron .",
+    "cli": "node scripts/cli-export.js",
+    "test:integration": "node scripts/integration-test.js",
+    "install:browsers": "npx playwright install chromium"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "csv-stringify": "^6.7.0",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "playwright": "^1.58.2"
+  },
+  "devDependencies": {
+    "electron": "^41.0.4"
+  }
+}

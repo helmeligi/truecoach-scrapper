@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TrueCoach Extractor</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="panel">
+        <p class="eyebrow">Desktop Export Tool</p>
+        <h1>TrueCoach Session Extractor</h1>
+        <p class="intro">
+          Save a logged-in TrueCoach session on this machine, then rerun exports
+          with one click.
+        </p>
+
+        <div class="layout">
+          <section class="card">
+            <h2>Create saved session</h2>
+            <form id="session-form">
+              <label>
+                <span>Profile name</span>
+                <input id="name" name="name" type="text" required />
+              </label>
+
+              <label>
+                <span>Email</span>
+                <input id="email" name="email" type="email" required />
+              </label>
+
+              <label>
+                <span>Password</span>
+                <input id="password" name="password" type="password" required />
+              </label>
+
+              <label>
+                <span>Notes</span>
+                <input id="notes" name="notes" type="text" />
+              </label>
+
+              <label class="checkbox">
+                <input id="headless" name="headless" type="checkbox" />
+                <span>Run hidden if your login does not require MFA</span>
+              </label>
+
+              <label>
+                <span>Max route probes</span>
+                <input id="maxPages" name="maxPages" type="number" min="1" max="50" value="20" />
+              </label>
+
+              <label>
+                <span>Workout export limit</span>
+                <input id="workoutLimit" name="workoutLimit" type="number" min="1" placeholder="Blank means all workouts" />
+              </label>
+
+              <button type="submit">Save session and export</button>
+            </form>
+          </section>
+
+          <section class="card">
+            <div class="sessions-header">
+              <h2>Saved sessions</h2>
+              <button id="refresh" type="button" class="secondary">Refresh</button>
+            </div>
+            <div id="sessions" class="sessions"></div>
+          </section>
+        </div>
+
+        <section class="results-card">
+          <div class="results-header">
+            <h2>Progress</h2>
+            <button id="stop-job" type="button" class="secondary" disabled>Stop current export</button>
+          </div>
+          <div class="progress-panel">
+            <div class="progress-bar">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <p id="progress-text">No active export.</p>
+          </div>
+        </section>
+
+        <pre id="status">Ready.</pre>
+        <div id="downloads" class="downloads"></div>
+        <section class="results-card">
+          <div class="results-header">
+            <h2>Extracted workouts</h2>
+          </div>
+          <div id="workout-summary" class="workout-summary">
+            <p>No export summary yet.</p>
+          </div>
+          <div id="workouts" class="workouts">
+            <p>No extracted workouts yet.</p>
+          </div>
+        </section>
+        <section class="results-card">
+          <div class="results-header">
+            <h2>Logs</h2>
+          </div>
+          <pre id="logs">No logs yet.</pre>
+        </section>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
