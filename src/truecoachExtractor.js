@@ -114,7 +114,7 @@ async function extractTrueCoachData({
     }
 
     reportProgress(`Probing up to ${maxPages} routes for workout data.`);
-    await crawlLikelyWorkoutViews(page, maxPages, reportProgress, isStopped);
+    await crawlLikelyWorkoutViews(page, maxPages, responseBucket, reportProgress, isStopped);
     if (isStopped()) {
       reportProgress("Stop requested. Finalizing partial export from captured data.");
     }
@@ -276,18 +276,19 @@ async function settleClientOrigin(page, reportProgress = null) {
   }
 }
 
-async function crawlLikelyWorkoutViews(page, maxPages, reportProgress = null, shouldStop = null) {
+async function crawlLikelyWorkoutViews(
+  page,
+  maxPages,
+  responseBucket,
+  reportProgress = null,
+  shouldStop = null,
+) {
   const baseOrigin = getBaseOrigin(page.url());
   const candidatePaths = [
     "/client",
-    "/client/workouts",
     "/client/workouts?_=true",
-    "/client/workouts?view=past&_=true",
-    "/client/workouts?tab=past&_=true",
-    "/client/past",
     "/client/history",
     "/client/profile",
-    "/workouts",
     "/",
   ];
 
@@ -318,10 +319,8 @@ async function crawlLikelyWorkoutViews(page, maxPages, reportProgress = null, sh
       await gotoWithRetry(page, targetUrl);
       await page.waitForTimeout(2000);
 
-      if (targetUrl.includes("/client/workouts")) {
-        await captureWorkoutTabs(page, reportProgress, shouldStop);
-      } else if (targetUrl.includes("/client/past")) {
-        await captureSingleWorkoutTab(page, "Past", /^past$/i, reportProgress);
+      if (targetUrl.includes("/client/workouts?_=true")) {
+        await captureWorkoutTabs(page, responseBucket, reportProgress, shouldStop);
       }
 
       await autoScroll(page);
@@ -341,26 +340,44 @@ async function crawlLikelyWorkoutViews(page, maxPages, reportProgress = null, sh
   }
 }
 
-async function captureWorkoutTabs(page, reportProgress = null, shouldStop = null) {
+async function captureWorkoutTabs(page, responseBucket, reportProgress = null, shouldStop = null) {
   if (typeof shouldStop === "function" && shouldStop()) {
     return;
   }
 
-  await captureSingleWorkoutTab(page, "Upcoming", /upcoming/i, reportProgress, true);
+  await captureSingleWorkoutTab(
+    page,
+    "Upcoming",
+    /upcoming/i,
+    responseBucket,
+    reportProgress,
+    true,
+    shouldStop,
+  );
 
   if (typeof shouldStop === "function" && shouldStop()) {
     return;
   }
 
-  await captureSingleWorkoutTab(page, "Past", /^past$/i, reportProgress);
+  await captureSingleWorkoutTab(
+    page,
+    "Past",
+    /^past$/i,
+    responseBucket,
+    reportProgress,
+    false,
+    shouldStop,
+  );
 }
 
 async function captureSingleWorkoutTab(
   page,
   name,
   pattern,
+  responseBucket,
   reportProgress = null,
   allowDefault = false,
+  shouldStop = null,
 ) {
   try {
     if (typeof reportProgress === "function") {
@@ -384,17 +401,260 @@ async function captureSingleWorkoutTab(
       }
     }
 
+    if (!clicked) {
+      clicked = await clickTabByText(page, name);
+    }
+
     if (!clicked && allowDefault) {
       clicked = true;
     }
 
-    if (clicked) {
+    if (clicked || /^past$/i.test(String(name))) {
+      if (typeof reportProgress === "function" && /^past$/i.test(String(name))) {
+        reportProgress(`Past tab click ${clicked ? "succeeded" : "not confirmed"}, continuing with pagination checks.`);
+      }
       await page.waitForTimeout(2500);
       await autoScroll(page);
+      if (/^past$/i.test(String(name))) {
+        if (typeof reportProgress === "function") {
+          reportProgress(`Past tab active at ${page.url()}`);
+        }
+        await expandLoadMore(page, responseBucket, reportProgress, shouldStop);
+      }
     }
   } catch (_error) {
     // Ignore tab interaction misses and continue.
   }
+}
+
+async function clickTabByText(page, name) {
+  try {
+    return await page.evaluate((targetName) => {
+      const elements = Array.from(document.querySelectorAll("button, [role='tab'], [role='button'], a, div, span"));
+      const normalizedTarget = String(targetName || "").trim().toLowerCase();
+
+      const candidate = elements.find((element) => {
+        const text = (element.textContent || "").trim().toLowerCase();
+        if (text !== normalizedTarget) {
+          return false;
+        }
+
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+
+      if (!candidate) {
+        return false;
+      }
+
+      candidate.click();
+      return true;
+    }, name);
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function expandLoadMore(page, responseBucket, reportProgress = null, shouldStop = null) {
+  const maxClicks = 60;
+  let lastUrl = page.url();
+
+  for (let clickIndex = 0; clickIndex < maxClicks; clickIndex += 1) {
+    if (typeof shouldStop === "function" && shouldStop()) {
+      return;
+    }
+
+    await scrollToBottom(page);
+    await page.waitForTimeout(800);
+    const loadMoreButton = await findLoadMoreButton(page);
+    if (typeof reportProgress === "function") {
+      reportProgress(
+        `Past pagination check ${clickIndex + 1}: ${loadMoreButton ? "button found" : "button not found"} at ${page.url()}`,
+      );
+    }
+    if (!loadMoreButton) {
+      if (clickIndex === 0 && typeof reportProgress === "function") {
+        reportProgress("No Load More button found in past workouts.");
+      }
+      await fetchPastWorkoutPagesByApi(page, responseBucket, reportProgress, shouldStop);
+      return;
+    }
+
+    if (typeof reportProgress === "function") {
+      reportProgress(`Loading more past workouts (${clickIndex + 1}).`);
+    }
+
+    try {
+      await loadMoreButton.scrollIntoViewIfNeeded();
+      await loadMoreButton.click({ timeout: 2500 });
+      await page.waitForTimeout(2200);
+      await scrollToBottom(page);
+      const currentUrl = page.url();
+      if (currentUrl === lastUrl && !(await findLoadMoreButton(page))) {
+        return;
+      }
+      lastUrl = currentUrl;
+    } catch (_error) {
+      return;
+    }
+  }
+
+  if (typeof reportProgress === "function") {
+    reportProgress(`Stopped Load More expansion after ${maxClicks} clicks.`);
+  }
+}
+
+async function fetchPastWorkoutPagesByApi(
+  page,
+  responseBucket,
+  reportProgress = null,
+  shouldStop = null,
+) {
+  const template = inferPastWorkoutApiTemplate(responseBucket);
+  if (!template) {
+    if (typeof reportProgress === "function") {
+      reportProgress("Past pagination API template was not detected from captured responses.");
+    }
+    return;
+  }
+
+  const maxPages = 120;
+  for (let pageNumber = template.nextPage; pageNumber <= maxPages; pageNumber += 1) {
+    if (typeof shouldStop === "function" && shouldStop()) {
+      return;
+    }
+
+    const routeUrl = new URL(`${getBaseOrigin(page.url())}/client/workouts`);
+    routeUrl.searchParams.set("_", "true");
+    routeUrl.searchParams.set("_page", String(pageNumber));
+
+    if (typeof reportProgress === "function") {
+      reportProgress(`Fetching past workouts page ${pageNumber} via API fallback.`);
+    }
+
+    try {
+      const capturedBefore = countPastWorkoutResponses(responseBucket);
+      await gotoWithRetry(page, routeUrl.toString(), reportProgress);
+      await page.waitForTimeout(2200);
+      await autoScroll(page);
+      await page.waitForTimeout(1200);
+
+      const capturedAfter = countPastWorkoutResponses(responseBucket);
+      if (capturedAfter <= capturedBefore) {
+        if (typeof reportProgress === "function") {
+          reportProgress(`Past workouts route fallback stopped at page ${pageNumber}; no new responses were captured.`);
+        }
+        return;
+      }
+      const fetchedWorkouts = responseBucket
+        .filter((item) => isPastWorkoutResponseUrl(item?.url))
+        .slice(capturedBefore)
+        .flatMap((item) => extractWorkoutRecords(item.body));
+      if (typeof reportProgress === "function") {
+        reportProgress(
+          `Captured ${fetchedWorkouts.length} workouts from past page ${pageNumber} via API fallback.`,
+          {
+            phase: "capture",
+            responsesCaptured: responseBucket.length,
+          },
+        );
+      }
+
+      if (fetchedWorkouts.length === 0 || fetchedWorkouts.length < template.perPage) {
+        return;
+      }
+    } catch (_error) {
+      return;
+    }
+  }
+}
+
+function inferPastWorkoutApiTemplate(responseBucket) {
+  if (!Array.isArray(responseBucket) || responseBucket.length === 0) {
+    return null;
+  }
+
+  const matchingUrls = responseBucket
+    .map((item) => item?.url)
+    .filter((url) => typeof url === "string")
+    .filter((url) => {
+      const lower = url.toLowerCase();
+      return (
+        lower.includes("/proxy/api/clients/") &&
+        lower.includes("/workouts") &&
+        lower.includes("page=") &&
+        (lower.includes("states=completed") || lower.includes("states=completed%2cmissed"))
+      );
+    });
+
+  if (matchingUrls.length === 0) {
+    return null;
+  }
+
+  const parsedUrls = matchingUrls
+    .map((url) => {
+      try {
+        return new URL(url);
+      } catch (_error) {
+        return null;
+      }
+    })
+    .filter(Boolean);
+
+  if (parsedUrls.length === 0) {
+    return null;
+  }
+
+  const highestPageUrl = parsedUrls.reduce((best, current) => {
+    const bestPage = Number(best.searchParams.get("page") || 1);
+    const currentPage = Number(current.searchParams.get("page") || 1);
+    return currentPage > bestPage ? current : best;
+  });
+
+  return {
+    url: highestPageUrl.toString(),
+    nextPage: Number(highestPageUrl.searchParams.get("page") || 1) + 1,
+    perPage: Number(highestPageUrl.searchParams.get("per_page") || 10),
+  };
+}
+
+function countPastWorkoutResponses(responseBucket) {
+  return Array.isArray(responseBucket)
+    ? responseBucket.filter((item) => isPastWorkoutResponseUrl(item?.url)).length
+    : 0;
+}
+
+function isPastWorkoutResponseUrl(url) {
+  if (typeof url !== "string") {
+    return false;
+  }
+
+  const lower = url.toLowerCase();
+  return (
+    lower.includes("/proxy/api/clients/") &&
+    lower.includes("/workouts") &&
+    lower.includes("page=") &&
+    (lower.includes("states=completed") || lower.includes("states=completed%2cmissed"))
+  );
+}
+
+async function findLoadMoreButton(page) {
+  const candidates = [
+    page.getByRole("button", { name: /load more/i }).first(),
+    page.getByText(/load more/i).first(),
+  ];
+
+  for (const locator of candidates) {
+    try {
+      if (await locator.isVisible({ timeout: 1000 })) {
+        return locator;
+      }
+    } catch (_error) {
+      // Try next candidate.
+    }
+  }
+
+  return null;
 }
 
 function getBaseOrigin(currentUrl) {
@@ -418,6 +678,29 @@ async function autoScroll(page) {
           resolve();
         }
       }, 150);
+    });
+  });
+}
+
+async function scrollToBottom(page) {
+  await page.evaluate(async () => {
+    await new Promise((resolve) => {
+      let idleTicks = 0;
+      let lastHeight = 0;
+      const timer = setInterval(() => {
+        window.scrollTo(0, document.body.scrollHeight);
+        const currentHeight = document.body.scrollHeight;
+        if (currentHeight === lastHeight) {
+          idleTicks += 1;
+        } else {
+          idleTicks = 0;
+          lastHeight = currentHeight;
+        }
+        if (idleTicks >= 3) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 300);
     });
   });
 }
@@ -523,16 +806,20 @@ function normalizeWorkout(record, source) {
 }
 
 function normalizeClientWorkout(workout, workoutItems, workoutComments, source) {
-  const exercises = workoutItems.map((item, index) => ({
-    name: pickFirst(item.name, `Exercise ${index + 1}`),
-    resultSummary: summarizeExerciseResult(item),
-    sets: extractMetric(item.info, /^\s*(\d+)\s*x/im),
-    reps: extractMetric(item.info, /x\s*([0-9]+(?:-[0-9]+)?(?:\/[a-z0-9]+)?)\s*(?:x|$)/im),
-    weight: extractMetric(item.info, /x\s*([0-9]+(?:\.[0-9]+)?\s*(?:kg|lb|lbs|kgs|kg\/arm))/im),
-    duration: extractMetric(item.info, /([0-9]+\s*(?:sec|secs|min|mins|minutes))/im),
-    distance: extractMetric(item.info, /([0-9]+(?:\.[0-9]+)?\s*(?:m|km|mi))/im),
-    source: pickFirst(item.id, item.exercise_id, "client_item"),
-  }));
+  const exercises = workoutItems.map((item, index) => {
+    const instruction = normalizeInstructionText(item.info);
+    const metrics = parseClientExerciseMetrics(item, instruction);
+
+    return {
+      name: pickFirst(item.name, `Exercise ${index + 1}`),
+      instruction,
+      originalCoachDescription: pickFirst(item.info, ""),
+      originalResult: pickFirst(item.result, ""),
+      resultSummary: summarizeExerciseResult(item),
+      ...metrics,
+      source: pickFirst(item.id, item.exercise_id, "client_item"),
+    };
+  });
   const comments = workoutComments.map((comment) => ({
     id: pickFirst(comment.id, ""),
     body: pickFirst(comment.body, ""),
@@ -572,6 +859,8 @@ function extractExercises(record) {
       .filter((item) => item && typeof item === "object")
       .map((item, index) => ({
         name: pickFirst(item.name, item.title, item.exerciseName, `Exercise ${index + 1}`),
+        originalCoachDescription: pickFirst(item.info, item.description, item.instructions, ""),
+        originalResult: pickFirst(item.result, item.score, item.notes, item.comment, ""),
         resultSummary: summarizeExerciseResult(item),
         sets: pickFirst(item.sets, item.setCount, ""),
         reps: pickFirst(item.reps, item.repCount, ""),
@@ -632,8 +921,13 @@ function groupWorkoutComments(comments) {
 
 function extractTextFromHtml(value) {
   return String(value || "")
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\/\s*(p|div|li|ul|ol|h[1-6])\s*>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
 
@@ -644,6 +938,36 @@ function extractMetric(text, regex) {
 
   const match = String(text).match(regex);
   return match?.[1] || "";
+}
+
+function normalizeInstructionText(value) {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function parseClientExerciseMetrics(item, instruction) {
+  const resultText = normalizeInstructionText(
+    [item?.result, item?.score, item?.notes, item?.comment].filter(Boolean).join("\n"),
+  );
+  const sourceText = resultText || instruction;
+
+  return {
+    sets: extractMetric(sourceText, /^\s*(\d+)\s*x\s*[0-9]/m),
+    reps: extractMetric(sourceText, /^\s*\d+\s*x\s*([0-9]+(?:-[0-9]+)?(?:\/[a-z0-9]+)?)\b/m),
+    rounds: extractMetric(instruction, /(?:^|\n)\s*x\s*(\d+)\s*$/m),
+    weight: extractMetric(
+      sourceText,
+      /(?:^|\s)([0-9]+(?:\.[0-9]+)?\s*(?:kg|lb|lbs|kgs|kg\/arm))\b/i,
+    ),
+    duration: extractMetric(
+      sourceText,
+      /(?:^|\n|\.\s)([0-9]+\s*(?:sec|secs|min|mins|minutes))\b/i,
+    ),
+    distance: extractMetric(sourceText, /(?:^|\n|\s)([0-9]+(?:\.[0-9]+)?\s*(?:m|km|mi))\b/),
+  };
 }
 
 function dedupeWorkouts(workouts) {
@@ -747,10 +1071,12 @@ function buildWorkoutScreenshotHtml(workout) {
             <span class="badge">${index + 1}</span>
             <h3>${escapeHtml(exercise.name || "Exercise")}</h3>
           </div>
+          ${exercise.instruction ? `<p class="instruction">${escapeHtml(exercise.instruction)}</p>` : ""}
           <p class="result">${escapeHtml(exercise.resultSummary || "No recorded result")}</p>
           <div class="metrics">
             ${renderMetricChip("Sets", exercise.sets)}
             ${renderMetricChip("Reps", exercise.reps)}
+            ${renderMetricChip("Rounds", exercise.rounds)}
             ${renderMetricChip("Weight", exercise.weight)}
             ${renderMetricChip("Duration", exercise.duration)}
             ${renderMetricChip("Distance", exercise.distance)}
@@ -789,6 +1115,7 @@ function buildWorkoutScreenshotHtml(workout) {
         .exercise-head { display: flex; gap: 12px; align-items: center; }
         .exercise-head h3 { margin: 0; font-size: 24px; }
         .badge { width: 32px; height: 32px; border-radius: 10px; background: #eef3ff; color: #1f3a8a; display: inline-grid; place-items: center; font-weight: 700; }
+        .instruction { margin: 10px 0 0; color: #425466; white-space: pre-wrap; line-height: 1.45; }
         .result { margin: 10px 0 0; color: #233246; white-space: pre-wrap; }
         .metrics { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
         .metric { padding: 8px 12px; border-radius: 999px; background: #eef2f8; font-size: 14px; }

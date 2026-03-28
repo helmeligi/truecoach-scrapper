@@ -379,10 +379,12 @@ function renderExerciseItem(exercise) {
   const metrics = [
     renderMetric("Sets", exercise.sets),
     renderMetric("Reps", exercise.reps),
+    renderMetric("Rounds", exercise.rounds),
     renderMetric("Weight", exercise.weight),
     renderMetric("Duration", exercise.duration),
     renderMetric("Distance", exercise.distance),
   ].filter(Boolean);
+  const instruction = exercise.instruction ? escapeHtml(exercise.instruction) : "";
 
   return `
     <article class="exercise-item">
@@ -390,6 +392,7 @@ function renderExerciseItem(exercise) {
         <h5>${escapeHtml(exercise.name || "Exercise")}</h5>
         <span>${escapeHtml(exercise.resultSummary || "No result")}</span>
       </div>
+      ${instruction ? `<p class="exercise-instruction">${instruction}</p>` : ""}
       <div class="exercise-metrics">
         ${metrics.length ? metrics.join("") : '<span class="metric">No parsed metrics</span>'}
       </div>

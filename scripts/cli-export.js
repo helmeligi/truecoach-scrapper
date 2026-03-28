@@ -69,6 +69,7 @@ function buildWorkoutsCsv(workouts) {
   return stringify(workouts.map((workout) => ({
     ...workout,
     commentsText: flattenComments(workout.comments),
+    exerciseDetailsText: flattenExerciseDetails(workout.exercises),
   })), {
     header: true,
     columns: [
@@ -81,6 +82,7 @@ function buildWorkoutsCsv(workouts) {
       "exerciseCount",
       "commentCount",
       "commentsText",
+      "exerciseDetailsText",
       "source",
     ],
   });
@@ -93,9 +95,13 @@ function buildExerciseCsv(workouts) {
       workoutTitle: workout.title,
       workoutDate: workout.date,
       exerciseName: exercise.name,
+      instruction: exercise.instruction,
+      originalCoachDescription: exercise.originalCoachDescription,
+      originalResult: exercise.originalResult,
       resultSummary: exercise.resultSummary,
       sets: exercise.sets,
       reps: exercise.reps,
+      rounds: exercise.rounds,
       weight: exercise.weight,
       duration: exercise.duration,
       distance: exercise.distance,
@@ -110,9 +116,13 @@ function buildExerciseCsv(workouts) {
       "workoutTitle",
       "workoutDate",
       "exerciseName",
+      "instruction",
+      "originalCoachDescription",
+      "originalResult",
       "resultSummary",
       "sets",
       "reps",
+      "rounds",
       "weight",
       "duration",
       "distance",
@@ -135,9 +145,13 @@ function buildLlmReviewCsv(workouts) {
       workoutCommentsText: flattenComments(workout.comments),
       workoutSource: workout.source,
       exerciseName: exercise.name,
+      exerciseInstruction: exercise.instruction,
+      exerciseOriginalCoachDescription: exercise.originalCoachDescription,
+      exerciseOriginalResult: exercise.originalResult,
       exerciseResultSummary: exercise.resultSummary,
       exerciseSets: exercise.sets,
       exerciseReps: exercise.reps,
+      exerciseRounds: exercise.rounds,
       exerciseWeight: exercise.weight,
       exerciseDuration: exercise.duration,
       exerciseDistance: exercise.distance,
@@ -159,9 +173,13 @@ function buildLlmReviewCsv(workouts) {
       "workoutCommentsText",
       "workoutSource",
       "exerciseName",
+      "exerciseInstruction",
+      "exerciseOriginalCoachDescription",
+      "exerciseOriginalResult",
       "exerciseResultSummary",
       "exerciseSets",
       "exerciseReps",
+      "exerciseRounds",
       "exerciseWeight",
       "exerciseDuration",
       "exerciseDistance",
@@ -188,6 +206,26 @@ function flattenComments(comments) {
     .map((comment) => {
       const prefix = [comment.commenterType, comment.createdAt].filter(Boolean).join(" @ ");
       return prefix ? `${prefix}: ${comment.body}` : comment.body;
+    })
+    .join("\n\n");
+}
+
+function flattenExerciseDetails(exercises) {
+  if (!Array.isArray(exercises) || exercises.length === 0) {
+    return "";
+  }
+
+  return exercises
+    .map((exercise) => {
+      const header = exercise.name || "Exercise";
+      const instruction = exercise.instruction || exercise.originalCoachDescription || "";
+      const result = exercise.originalResult || "";
+
+      return [
+        header,
+        instruction,
+        result ? `Result: ${result}` : "",
+      ].filter(Boolean).join("\n");
     })
     .join("\n\n");
 }
